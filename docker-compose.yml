@@ -1,0 +1,70 @@
+version: "3.9"
+
+services:
+  # Base de datos Postgres
+  db:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    networks:
+      - backend # red interna
+    volumes:
+      # volumen para persistir los datos
+      - pgdata:/var/lib/postgresql/data
+      # script inicial de la BD
+      - ./db/seed.sql:/docker-entrypoint-initdb.d/seed.sql
+    env_file:
+      - .env
+    healthcheck:
+      # verifica que postgres esté listo
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # API Node.js
+  api:
+    build:
+      context: ./Catalogo
+    restart: unless-stopped
+    networks:
+      - backend # para conectarse con la base de datos
+      - edge # para que nginx pueda enrutar las peticiones
+    env_file:
+      - .env
+    depends_on:
+      db:
+        # espera a que la BD esté funcionando
+        condition: service_healthy
+    healthcheck:
+      # chequea que la api responda
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Reverse proxy con Nginx
+  proxy:
+    image: nginx:1.25-alpine
+    restart: unless-stopped
+    ports:
+      # puerto expuesto al host
+      - "8080:80"
+    networks:
+      - edge
+    volumes:
+      # configuración personalizada de nginx
+      - ./reverse-proxy/nginx.conf:/etc/nginx/conf.d/default.conf
+    depends_on:
+      - api
+
+# redes para separar capas
+networks:
+  edge:
+    driver: bridge
+  backend:
+    driver: bridge
+
+# volumen para los datos de postgres
+volumes:
+  pgdata:
+    driver: local
